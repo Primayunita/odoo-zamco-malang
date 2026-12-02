@@ -44,7 +44,12 @@ def configure_company_and_warehouse(client: OdooClient) -> dict:
         if country_id
         else False
     )
+    idr_ids = client.kw("res.currency", "search", [[["name", "=", "IDR"]]], {"context": {"active_test": False}, "limit": 1})
+    if idr_ids:
+        client.kw("res.currency", "write", [idr_ids, {"active": True}])
     comp_vals = {**COMPANY_INFO, "country_id": country_id, "state_id": state_id}
+    if idr_ids and client.kw("account.move.line", "search_count", [[]]) == 0:
+        comp_vals["currency_id"] = idr_ids[0]
     client.kw("res.company", "write", [[1], comp_vals])
 
     cfg_id = client.kw("res.config.settings", "create", [{"group_uom": True, "group_stock_multi_locations": True}])
@@ -118,8 +123,7 @@ def create_products_employees_pos(client: OdooClient) -> None:
             {
                 "name": name,
                 "default_code": code,
-                "type": "consu",
-                "is_storable": True,
+                "type": "product",
                 "categ_id": prod_cats[cat_name],
                 "uom_id": uoms[uom_key],
                 "uom_po_id": uoms[uom_po_key],
@@ -145,8 +149,7 @@ def create_products_employees_pos(client: OdooClient) -> None:
             {
                 "name": name,
                 "default_code": code,
-                "type": "consu",
-                "is_storable": True,
+                "type": "product",
                 "categ_id": prod_cats[cat_name],
                 "uom_id": uoms[uom_key],
                 "uom_po_id": uoms[uom_key],
@@ -167,8 +170,7 @@ def create_products_employees_pos(client: OdooClient) -> None:
             {
                 "name": name,
                 "default_code": code,
-                "type": "consu",
-                "is_storable": True,
+                "type": "product",
                 "categ_id": prod_cats[cat_name],
                 "uom_id": uoms["Units"],
                 "uom_po_id": uoms["Units"],
@@ -202,11 +204,17 @@ def create_products_employees_pos(client: OdooClient) -> None:
             vals["user_id"] = user_id
         client.get_or_create("hr.employee", [["name", "=", name]], vals)
 
-    cash_j = client.find_id("account.journal", [["type", "=", "cash"]])
+    cash_j, _ = client.get_or_create(
+        "account.journal",
+        [["name", "=", "Cash ZAMCO"]],
+        {"name": "Cash ZAMCO", "code": "CSHZ", "type": "cash"},
+    )
     bank_j = client.find_id("account.journal", [["type", "=", "bank"]])
     sale_j = client.find_id("account.journal", [["type", "=", "sale"]])
     pm_cash, _ = client.get_or_create(
-        "pos.payment.method", [["name", "=", "Tunai (Cash)"]], {"name": "Tunai (Cash)", "is_cash_count": True, "journal_id": cash_j}
+        "pos.payment.method",
+        [["name", "=", "Tunai (Cash)"], ["config_ids", "=", False]],
+        {"name": "Tunai (Cash)", "is_cash_count": True, "journal_id": cash_j},
     )
     pm_bank, _ = client.get_or_create(
         "pos.payment.method", [["name", "=", "QRIS / Transfer Bank"]], {"name": "QRIS / Transfer Bank", "is_cash_count": False, "journal_id": bank_j}
@@ -388,10 +396,12 @@ def run_sample_transactions(client: OdooClient, prods: dict, locs: dict) -> None
         customer_id = client.find_id("res.partner", [["name", "=", "Pelanggan Walk-in ZAMCO"]])
         pms = {
             pm["name"]: pm["id"]
-            for pm in client.kw("pos.payment.method", "search_read", [[]], {"fields": ["id", "name"]})
+            for pm in client.kw("pos.payment.method", "search_read", [[["config_ids", "in", [pos_cfg]]]], {"fields": ["id", "name"]})
         }
-        sess_id = client.kw("pos.session", "create", [{"config_id": pos_cfg, "user_id": client.uid}])
-        client.kw("pos.session", "set_opening_control", [[sess_id], 500000.0, "Modal awal kasir"])
+        sess_id = client.find_id("pos.session", [["config_id", "=", pos_cfg], ["state", "!=", "closed"]])
+        if not sess_id:
+            sess_id = client.kw("pos.session", "create", [{"config_id": pos_cfg, "user_id": client.uid}])
+        client.kw("pos.session", "set_cashbox_pos", [[sess_id], 500000.0, "Modal awal kasir"])
         client.kw("pos.session", "action_pos_session_open", [[sess_id]])
         cash_sales = 0.0
         for pm_name, items in SAMPLE_POS_ORDERS:

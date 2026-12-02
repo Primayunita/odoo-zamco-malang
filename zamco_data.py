@@ -8,6 +8,7 @@ COMPANY_INFO = {
     "city": "Malang",
     "zip": "65143",
     "email": "zamco.malang@kelompok5.local",
+    "company_registry": "Berdiri sejak 2021",
 }
 
 VENDORS_AND_CUSTOMERS = [
